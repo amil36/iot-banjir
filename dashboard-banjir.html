@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Sistem Peringatan Dini Banjir</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --aman: #22c55e; --aman-bg: #dcfce7;
+    --siaga: #f59e0b; --siaga-bg: #fef3c7;
+    --bahaya: #ef4444; --bahaya-bg: #fee2e2;
+    --dark: #0f1117; --dark2: #161b27; --dark3: #1e2535; --dark4: #252d3d;
+    --text1: #f0f4ff; --text2: #8b9cc8; --text3: #4a5580;
+    --accent: #4f8ef7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--dark); color: var(--text1); font-family: 'Space Grotesk', sans-serif; min-height: 100vh; }
+  body::before {
+    content: ''; position: fixed; inset: 0;
+    background-image: linear-gradient(rgba(79,142,247,0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(79,142,247,0.04) 1px, transparent 1px);
+    background-size: 48px 48px; pointer-events: none; z-index: 0;
+  }
+  .wrap { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem; }
+  .logo-area h1 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.5px; }
+  .logo-area h1 span { color: var(--accent); }
+  .logo-area p { font-size: 0.75rem; color: var(--text2); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .conn-badge { display: flex; align-items: center; gap: 8px; background: var(--dark3); border: 1px solid var(--dark4); border-radius: 999px; padding: 6px 14px; font-size: 0.78rem; font-weight: 500; color: var(--text2); white-space: nowrap; }
+  .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text3); flex-shrink: 0; transition: background 0.4s; }
+  .conn-dot.connected { background: var(--aman); box-shadow: 0 0 6px var(--aman); }
+  .conn-dot.connecting { background: var(--siaga); animation: blink 1s infinite; }
+  .conn-dot.error { background: var(--bahaya); }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .status-hero { border-radius: 20px; padding: 2rem 2.5rem; margin-bottom: 1.5rem; border: 1px solid; transition: all 0.5s ease; position: relative; overflow: hidden; }
+  .status-hero::after { content: ''; position: absolute; right: -40px; top: -40px; width: 200px; height: 200px; border-radius: 50%; opacity: 0.06; background: currentColor; }
+  .status-hero.aman   { background: rgba(34,197,94,0.08);  border-color: rgba(34,197,94,0.25);  color: var(--aman); }
+  .status-hero.siaga  { background: rgba(245,158,11,0.08); border-color: rgba(245,158,11,0.25); color: var(--siaga); }
+  .status-hero.bahaya { background: rgba(239,68,68,0.10);  border-color: rgba(239,68,68,0.35);  color: var(--bahaya); animation: danger-pulse 2s infinite; }
+  .status-hero.idle   { background: var(--dark2); border-color: var(--dark4); color: var(--text3); }
+  @keyframes danger-pulse { 0%,100%{ box-shadow: 0 0 0 0 rgba(239,68,68,0); } 50%{ box-shadow: 0 0 0 14px rgba(239,68,68,0.12); } }
+
+  .hero-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1.5rem; }
+  .hero-left { flex: 1; min-width: 200px; }
+  .hero-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.12em; opacity: 0.7; margin-bottom: 6px; }
+  .hero-status { font-size: 2.8rem; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .hero-desc { font-size: 0.85rem; opacity: 0.75; margin-top: 8px; color: var(--text2); }
+  .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .hero-jarak-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.6; }
+  .hero-jarak-val { font-family: 'DM Mono', monospace; font-size: 3.5rem; font-weight: 500; letter-spacing: -2px; line-height: 1; }
+  .hero-jarak-unit { font-size: 0.9rem; opacity: 0.6; }
+
+  .level-bar-wrap { margin-bottom: 1.5rem; }
+  .level-bar-header { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text2); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .level-bar-track { height: 12px; background: var(--dark3); border-radius: 999px; overflow: hidden; position: relative; }
+  .level-bar-zones { position: absolute; inset: 0; display: flex; }
+  .zone-aman   { flex: 0 0 50%;  background: rgba(34,197,94,0.15);  border-right: 1px solid rgba(34,197,94,0.3); }
+  .zone-siaga  { flex: 0 0 20%;  background: rgba(245,158,11,0.15); border-right: 1px solid rgba(245,158,11,0.3); }
+  .zone-bahaya { flex: 1; background: rgba(239,68,68,0.15); }
+  .level-bar-fill { position: absolute; height: 100%; border-radius: 999px; transition: width 0.6s ease, background 0.5s; z-index: 1; }
+  .level-bar-labels { display: flex; justify-content: space-between; font-size: 0.65rem; color: var(--text3); margin-top: 5px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+  .card { background: var(--dark2); border: 1px solid var(--dark4); border-radius: 16px; padding: 1.2rem 1.3rem; }
+  .card-icon { font-size: 1.4rem; margin-bottom: 8px; }
+  .card-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text3); margin-bottom: 4px; }
+  .card-val { font-family: 'DM Mono', monospace; font-size: 1.6rem; font-weight: 500; color: var(--text1); }
+  .card-val span { font-size: 0.8rem; color: var(--text3); font-weight: 400; }
+  .card-sub { font-size: 0.72rem; color: var(--text2); margin-top: 4px; }
+
+  .chart-card { background: var(--dark2); border: 1px solid var(--dark4); border-radius: 16px; padding: 1.5rem; margin-bottom: 1.5rem; }
+  .chart-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.2rem; flex-wrap: wrap; gap: 0.5rem; }
+  .chart-title { font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text2); }
+  .chart-legend { display: flex; gap: 12px; font-size: 0.7rem; color: var(--text3); }
+  .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  canvas { max-height: 200px; }
+
+  .log-card { background: var(--dark2); border: 1px solid var(--dark4); border-radius: 16px; padding: 1.5rem; margin-bottom: 1.5rem; }
+  .log-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+  .log-title { font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text2); }
+  .log-clear { font-size: 0.72rem; background: none; border: 1px solid var(--dark4); color: var(--text3); border-radius: 8px; padding: 4px 12px; cursor: pointer; font-family: inherit; }
+  .log-clear:hover { border-color: var(--text3); color: var(--text2); }
+  .log-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dark4) transparent; }
+  .log-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--dark3); border-radius: 10px; font-size: 0.8rem; animation: slideIn 0.3s ease; }
+  @keyframes slideIn { from{opacity:0;transform:translateX(-8px)} to{opacity:1;transform:translateX(0)} }
+  .log-time { font-family: 'DM Mono', monospace; font-size: 0.7rem; color: var(--text3); flex-shrink: 0; }
+  .log-jarak { font-family: 'DM Mono', monospace; font-weight: 500; min-width: 60px; }
+  .log-badge { font-size: 0.65rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; flex-shrink: 0; }
+  .badge-aman   { background: rgba(34,197,94,0.15);  color: var(--aman);   border: 1px solid rgba(34,197,94,0.3); }
+  .badge-siaga  { background: rgba(245,158,11,0.15); color: var(--siaga);  border: 1px solid rgba(245,158,11,0.3); }
+  .badge-bahaya { background: rgba(239,68,68,0.15);  color: var(--bahaya); border: 1px solid rgba(239,68,68,0.3); }
+
+  footer { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 1rem; border-top: 1px solid var(--dark4); font-size: 0.72rem; color: var(--text3); flex-wrap: wrap; }
+  .waiting { text-align: center; padding: 2.5rem 1rem; color: var(--text3); }
+  .spin { width: 32px; height: 32px; border: 2px solid var(--dark4); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 1rem; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  @media(max-width:600px){ .hero-jarak-val{font-size:2.5rem} .hero-status{font-size:2rem} .wrap{padding:1.2rem 1rem} }
+
+  /* ── ALARM OVERLAY ── */
+  #alarmOverlay {
+    display: none; position: fixed; inset: 0; z-index: 9999;
+    background: rgba(0,0,0,0.82);
+    align-items: center; justify-content: center; flex-direction: column;
+    animation: overlayIn 0.3s ease;
+  }
+  #alarmOverlay.active { display: flex; }
+  @keyframes overlayIn { from{opacity:0} to{opacity:1} }
+
+  .alarm-box {
+    background: #1a0808; border: 2px solid #ef4444;
+    border-radius: 20px; padding: 1.8rem 2rem; max-width: 520px; width: 92%;
+    box-shadow: 0 0 60px rgba(239,68,68,0.4), 0 0 120px rgba(239,68,68,0.15);
+    animation: alarmPulse 1s ease-in-out infinite;
+    display: flex; flex-direction: column; align-items: center; gap: 1rem;
+  }
+  @keyframes alarmPulse {
+    0%,100%{ box-shadow: 0 0 40px rgba(239,68,68,0.4), 0 0 80px rgba(239,68,68,0.15); }
+    50%{ box-shadow: 0 0 80px rgba(239,68,68,0.7), 0 0 140px rgba(239,68,68,0.3); border-color: #ff6b6b; }
+  }
+  .alarm-title {
+    font-size: 1.6rem; font-weight: 700; color: #ef4444;
+    text-transform: uppercase; letter-spacing: 0.08em;
+    display: flex; align-items: center; gap: 10px;
+    animation: blink 0.6s step-end infinite;
+  }
+  @keyframes alarmBlink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .alarm-video-wrap {
+    width: 100%; border-radius: 12px; overflow: hidden;
+    border: 2px solid rgba(239,68,68,0.4); background: #000;
+    position: relative;
+  }
+  .alarm-video-wrap video {
+    width: 100%; display: block; max-height: 260px; object-fit: cover;
+  }
+  .alarm-video-placeholder {
+    width: 100%; height: 180px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; color: #ef4444; gap: 10px;
+    font-size: 0.85rem;
+  }
+  .alarm-video-placeholder .play-icon { font-size: 3rem; animation: blink 1s infinite; }
+
+  .alarm-subtitle { font-size: 0.9rem; color: #fca5a5; text-align: center; }
+  .alarm-subtitle strong { color: #ef4444; }
+
+  .alarm-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .btn-dismiss {
+    background: #ef4444; color: #fff; border: none; border-radius: 10px;
+    padding: 10px 24px; font-size: 0.85rem; font-weight: 600;
+    cursor: pointer; font-family: inherit; letter-spacing: 0.05em;
+    transition: background 0.2s;
+  }
+  .btn-dismiss:hover { background: #dc2626; }
+  .btn-mute {
+    background: none; color: #fca5a5; border: 1px solid rgba(239,68,68,0.4);
+    border-radius: 10px; padding: 10px 20px; font-size: 0.85rem;
+    cursor: pointer; font-family: inherit; transition: all 0.2s;
+  }
+  .btn-mute:hover { background: rgba(239,68,68,0.1); }
+  .btn-upload-wrap { text-align: center; font-size: 0.72rem; color: #4a5580; }
+  .btn-upload {
+    background: none; color: #4f8ef7; border: 1px dashed #4f8ef7;
+    border-radius: 8px; padding: 5px 14px; font-size: 0.72rem;
+    cursor: pointer; font-family: inherit; margin-top: 4px;
+    transition: all 0.2s;
+  }
+  .btn-upload:hover { background: rgba(79,142,247,0.1); }
+  #videoFileInput { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo-area">
+      <h1>⚡ Flood<span>Guard</span></h1>
+      <p>Sistem Peringatan Dini Banjir &mdash; Real-time Monitor</p>
+    </div>
+    <div class="conn-badge">
+      <div class="conn-dot connecting" id="connDot"></div>
+      <span id="connText">Menghubungkan...</span>
+    </div>
+  </header>
+
+  <div class="status-hero idle" id="statusHero">
+    <div class="hero-inner">
+      <div class="hero-left">
+        <div class="hero-label">Status Kondisi Air</div>
+        <div class="hero-status" id="heroStatus">—</div>
+        <div class="hero-desc" id="heroDesc">Menunggu data dari sensor...</div>
+      </div>
+      <div class="hero-right">
+        <div class="hero-jarak-label">Jarak Sensor</div>
+        <div class="hero-jarak-val" id="heroJarak">—</div>
+        <div class="hero-jarak-unit">cm</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="level-bar-wrap">
+    <div class="level-bar-header">
+      <span>Tingkat Ketinggian Air</span>
+      <span id="barPct">— %</span>
+    </div>
+    <div class="level-bar-track">
+      <div class="level-bar-zones">
+        <div class="zone-aman"></div>
+        <div class="zone-siaga"></div>
+        <div class="zone-bahaya"></div>
+      </div>
+      <div class="level-bar-fill" id="levelBarFill" style="width:0%"></div>
+    </div>
+    <div class="level-bar-labels">
+      <span>Aman (&gt;20cm)</span>
+      <span>Siaga (15–20cm)</span>
+      <span>Bahaya (&lt;15cm)</span>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="card-icon">📏</div>
+      <div class="card-label">Jarak Terkini</div>
+      <div class="card-val" id="cardJarak">—<span> cm</span></div>
+      <div class="card-sub" id="cardJarakTime">Belum ada data</div>
+    </div>
+    <div class="card">
+      <div class="card-icon">📊</div>
+      <div class="card-label">Rata-rata (30 data)</div>
+      <div class="card-val" id="cardAvg">—<span> cm</span></div>
+      <div class="card-sub">Rolling average</div>
+    </div>
+    <div class="card">
+      <div class="card-icon">🔻</div>
+      <div class="card-label">Minimum</div>
+      <div class="card-val" id="cardMin">—<span> cm</span></div>
+      <div class="card-sub">Sesi ini</div>
+    </div>
+    <div class="card">
+      <div class="card-icon">🔺</div>
+      <div class="card-label">Maksimum</div>
+      <div class="card-val" id="cardMax">—<span> cm</span></div>
+      <div class="card-sub">Sesi ini</div>
+    </div>
+    <div class="card">
+      <div class="card-icon">📬</div>
+      <div class="card-label">Total Data</div>
+      <div class="card-val" id="cardCount">0<span> msg</span></div>
+      <div class="card-sub">Sejak dibuka</div>
+    </div>
+    <div class="card">
+      <div class="card-icon">⚠️</div>
+      <div class="card-label">Kejadian Bahaya</div>
+      <div class="card-val" id="cardDanger">0<span> x</span></div>
+      <div class="card-sub">Sesi ini</div>
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <div class="chart-header">
+      <div class="chart-title">📈 Grafik Jarak Sensor (Real-time)</div>
+      <div class="chart-legend">
+        <span><span class="legend-dot" style="background:#4f8ef7"></span>Jarak (cm)</span>
+        <span><span class="legend-dot" style="background:#ef4444"></span>Batas Bahaya 15cm</span>
+        <span><span class="legend-dot" style="background:#f59e0b"></span>Batas Siaga 20cm</span>
+      </div>
+    </div>
+    <canvas id="chartJarak"></canvas>
+  </div>
+
+  <div class="log-card">
+    <div class="log-header">
+      <div class="log-title">📋 Log Data Masuk</div>
+      <button class="log-clear" onclick="clearLog()">Bersihkan</button>
+    </div>
+    <div class="log-list" id="logList">
+      <div class="waiting">
+        <div class="spin"></div>
+        <div>Menunggu data dari ESP32...</div>
+        <div style="font-size:0.72rem;margin-top:6px">Topic: <code style="color:#4f8ef7">banjir/data</code></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span>🔗 MQTT: broker.hivemq.com:8000</span>
+    <span>|</span>
+    <span>Topic: banjir/data</span>
+    <span>|</span>
+    <span id="footerTime">—</span>
+  </footer>
+</div>
+
+<!-- ALARM OVERLAY -->
+<div id="alarmOverlay">
+  <div class="alarm-box">
+    <div class="alarm-title">🚨 BAHAYA BANJIR! 🚨</div>
+
+    <div class="alarm-video-wrap" id="alarmVideoWrap">
+      <div class="alarm-video-placeholder" id="alarmPlaceholder">
+        <div class="play-icon">🔊</div>
+        <div id="alarmPlaceholderText">🎵 alarm.mp3 (default)</div>
+        <div style="font-size:0.75rem;color:#4a5580">atau pilih file lain di bawah</div>
+      </div>
+      <audio id="alarmAudioEl" loop src="alarm.mp3"></audio>
+    </div>
+
+    <div class="alarm-subtitle">
+      <strong>Air mencapai level BAHAYA!</strong><br>
+      Ketinggian air sangat tinggi. Segera lakukan evakuasi!
+    </div>
+
+    <div class="alarm-actions">
+      <button class="btn-dismiss" onclick="dismissAlarm()">✓ Mengerti — Tutup Alarm</button>
+      <button class="btn-mute" id="btnMute" onclick="toggleMute()">🔇 Bisukan</button>
+    </div>
+
+    <div class="btn-upload-wrap">
+      <div>Upload suara alarm (.mp3):</div>
+      <button class="btn-upload" onclick="document.getElementById('videoFileInput').click()">📁 Pilih File MP3</button>
+      <input type="file" id="videoFileInput" accept="audio/mp3,audio/mpeg,audio/*" onchange="loadAlarmVideo(event)">
+      <div id="videoFileName" style="margin-top:4px;color:#4f8ef7"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+let history = [], msgCount = 0, dangerCount = 0;
+let minVal = Infinity, maxVal = -Infinity;
+const MAX_HISTORY = 50;
+
+// ── ALARM STATE ──
+let alarmActive = false;
+let alarmDismissed = false;   // dismissed for current danger event
+let alarmMuted = false;
+let alarmVideoSrc = 'alarm.mp3'; // default file MP3 satu folder dengan HTML
+const alarmAudio = new Audio();
+alarmAudio.loop = true;
+
+// Simple beep using Web Audio API (fallback when no video audio)
+let audioCtx = null;
+let beepInterval = null;
+
+function startBeep() {
+  if (alarmMuted) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    beepInterval = setInterval(() => {
+      if (alarmMuted) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.frequency.value = 880;
+      osc.type = 'square';
+      gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+      osc.start(audioCtx.currentTime);
+      osc.stop(audioCtx.currentTime + 0.28);
+    }, 600);
+  } catch(e) {}
+}
+
+function stopBeep() {
+  clearInterval(beepInterval);
+  beepInterval = null;
+}
+
+function showAlarm() {
+  alarmActive = true;
+  alarmDismissed = false;
+  document.getElementById('alarmOverlay').classList.add('active');
+  const aud = document.getElementById('alarmAudioEl');
+  if (alarmVideoSrc) {
+    aud.pause();
+    aud.currentTime = 0;
+    aud.muted = alarmMuted;
+    aud.play().catch(() => {});
+    document.getElementById('alarmPlaceholderText').textContent = '🎵 Alarm sedang berbunyi...';
+  } else {
+    stopBeep();
+    if (!alarmMuted) startBeep();
+  }
+}
+
+function hideAlarm() {
+  alarmActive = false;
+  document.getElementById('alarmOverlay').classList.remove('active');
+  document.getElementById('alarmAudioEl').pause();
+  stopBeep();
+}
+
+function dismissAlarm() {
+  alarmDismissed = true;
+  hideAlarm();
+}
+
+function toggleMute() {
+  alarmMuted = !alarmMuted;
+  document.getElementById('btnMute').textContent = alarmMuted ? '🔊 Bunyikan' : '🔇 Bisukan';
+  const aud = document.getElementById('alarmAudioEl');
+  aud.muted = alarmMuted;
+  if (alarmMuted) stopBeep();
+  else if (alarmActive && !alarmVideoSrc) startBeep();
+}
+
+function loadAlarmVideo(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  alarmVideoSrc = url;
+  const aud = document.getElementById('alarmAudioEl');
+  aud.src = url;
+  aud.loop = true;
+  document.getElementById('videoFileName').textContent = '✓ ' + file.name;
+  document.getElementById('alarmPlaceholderText').textContent = '🎵 ' + file.name;
+  if (alarmActive) {
+    stopBeep();
+    aud.muted = alarmMuted;
+    aud.play().catch(() => {});
+  }
+}
+
+// Track last status to detect transitions
+let lastStatus = null;
+
+const ctx = document.getElementById('chartJarak').getContext('2d');
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: { labels: [], datasets: [{
+    label: 'Jarak (cm)', data: [],
+    borderColor: '#4f8ef7', backgroundColor: 'rgba(79,142,247,0.08)',
+    borderWidth: 2, pointRadius: 3, pointBackgroundColor: '#4f8ef7',
+    tension: 0.4, fill: true
+  }]},
+  options: {
+    responsive: true, animation: { duration: 400 },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: '#1e2535', titleColor: '#8b9cc8', bodyColor: '#f0f4ff',
+        borderColor: '#252d3d', borderWidth: 1,
+        callbacks: { label: c => 'Jarak: ' + c.parsed.y.toFixed(1) + ' cm' }
+      }
+    },
+    scales: {
+      x: { grid: { color: 'rgba(79,142,247,0.05)' }, ticks: { color: '#4a5580', font: { size: 10 }, maxTicksLimit: 8 } },
+      y: { grid: { color: 'rgba(79,142,247,0.07)' }, ticks: { color: '#4a5580', font: { size: 11 }, callback: v => v + ' cm' }, suggestedMin: 0, suggestedMax: 40 }
+    }
+  }
+});
+
+// Draw annotation lines after each render
+const origDraw = chart.draw.bind(chart);
+chart.draw = function() {
+  origDraw();
+  const c = this.ctx, yA = this.scales.y, xA = this.scales.x;
+  if (!yA || !xA) return;
+  [[15,'#ef4444','⚠ 15cm'],[20,'#f59e0b','⚡ 20cm']].forEach(([val,col,lbl]) => {
+    const y = yA.getPixelForValue(val);
+    c.save(); c.setLineDash([6,4]); c.strokeStyle = col; c.lineWidth = 1; c.globalAlpha = 0.65;
+    c.beginPath(); c.moveTo(xA.left, y); c.lineTo(xA.right, y); c.stroke();
+    c.globalAlpha = 0.85; c.setLineDash([]); c.fillStyle = col;
+    c.font = '10px DM Mono, monospace';
+    c.fillText(lbl, xA.right - 55, y - 4); c.restore();
+  });
+};
+
+function updateUI(jarak, status) {
+  document.getElementById('heroStatus').textContent = status;
+  document.getElementById('heroJarak').textContent = jarak.toFixed(1);
+  document.getElementById('statusHero').className = 'status-hero ' + status.toLowerCase();
+  const descs = { AMAN:'Kondisi normal. Jarak sensor ke air cukup aman.', SIAGA:'Perhatian! Air mulai naik. Pantau terus kondisi.', BAHAYA:'🚨 BAHAYA! Air sangat tinggi. Segera evakuasi!' };
+  document.getElementById('heroDesc').textContent = descs[status] || '';
+
+  const lvl = Math.min(100, Math.max(0, ((30 - jarak) / 30) * 100));
+  const fill = document.getElementById('levelBarFill');
+  fill.style.width = lvl.toFixed(1) + '%';
+  fill.style.background = status === 'BAHAYA' ? '#ef4444' : status === 'SIAGA' ? '#f59e0b' : '#22c55e';
+  document.getElementById('barPct').textContent = lvl.toFixed(0) + '%';
+
+  const now = new Date();
+  document.getElementById('cardJarak').innerHTML = jarak.toFixed(1) + '<span> cm</span>';
+  document.getElementById('cardJarakTime').textContent = 'Update: ' + now.toLocaleTimeString('id-ID');
+  document.getElementById('footerTime').textContent = 'Terakhir: ' + now.toLocaleTimeString('id-ID');
+
+  if (jarak < minVal) { minVal = jarak; document.getElementById('cardMin').innerHTML = minVal.toFixed(1) + '<span> cm</span>'; }
+  if (jarak > maxVal) { maxVal = jarak; document.getElementById('cardMax').innerHTML = maxVal.toFixed(1) + '<span> cm</span>'; }
+
+  msgCount++;
+  document.getElementById('cardCount').innerHTML = msgCount + '<span> msg</span>';
+  if (status === 'BAHAYA') {
+    dangerCount++;
+    document.getElementById('cardDanger').innerHTML = dangerCount + '<span> x</span>';
+    // Show alarm if not already active and not dismissed in current danger streak
+    if (!alarmActive && !alarmDismissed) {
+      showAlarm();
+    }
+  }
+
+  // Reset dismissed flag when status leaves BAHAYA
+  if (status !== 'BAHAYA' && lastStatus === 'BAHAYA') {
+    alarmDismissed = false;
+    if (alarmActive) hideAlarm();
+  }
+  lastStatus = status;
+
+  history.push(jarak);
+  if (history.length > 30) history.shift();
+  const avg = history.reduce((a,b)=>a+b,0)/history.length;
+  document.getElementById('cardAvg').innerHTML = avg.toFixed(1) + '<span> cm</span>';
+
+  const tl = now.toLocaleTimeString('id-ID', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  if (chart.data.labels.length >= MAX_HISTORY) { chart.data.labels.shift(); chart.data.datasets[0].data.shift(); }
+  chart.data.labels.push(tl);
+  chart.data.datasets[0].data.push(jarak);
+  const pts = chart.data.datasets[0].data.map(v => v<=15?'#ef4444':v<=20?'#f59e0b':'#4f8ef7');
+  chart.data.datasets[0].pointBackgroundColor = pts;
+  chart.data.datasets[0].borderColor = status==='BAHAYA'?'#ef4444':status==='SIAGA'?'#f59e0b':'#4f8ef7';
+  chart.data.datasets[0].backgroundColor = status==='BAHAYA'?'rgba(239,68,68,0.08)':status==='SIAGA'?'rgba(245,158,11,0.08)':'rgba(79,142,247,0.08)';
+  chart.update('none');
+  addLog(jarak, status, now);
+}
+
+let logInit = false;
+function addLog(jarak, status, time) {
+  const list = document.getElementById('logList');
+  if (!logInit) { list.innerHTML = ''; logInit = true; }
+  const item = document.createElement('div');
+  item.className = 'log-item';
+  item.innerHTML = `<span class="log-time">${time.toLocaleTimeString('id-ID')}</span>
+    <span class="log-jarak" style="color:${status==='BAHAYA'?'#ef4444':status==='SIAGA'?'#f59e0b':'#22c55e'}">${jarak.toFixed(1)} cm</span>
+    <span class="log-badge badge-${status.toLowerCase()}">${status}</span>`;
+  list.insertBefore(item, list.firstChild);
+  if (list.children.length > 50) list.removeChild(list.lastChild);
+}
+function clearLog() { document.getElementById('logList').innerHTML = ''; logInit = false; }
+
+function connect() {
+  const dot = document.getElementById('connDot'), text = document.getElementById('connText');
+  dot.className = 'conn-dot connecting'; text.textContent = 'Menghubungkan...';
+  const cid = 'FloodDash_' + Math.random().toString(36).substr(2,8);
+  const mqtt = new Paho.MQTT.Client('broker.hivemq.com', 8000, cid);
+  mqtt.onConnectionLost = () => { dot.className = 'conn-dot error'; text.textContent = 'Terputus — mencoba ulang...'; setTimeout(connect, 3000); };
+  mqtt.onMessageArrived = msg => {
+    try { const d = JSON.parse(msg.payloadString); updateUI(parseFloat(d.jarak), d.status); }
+    catch(e) { console.warn('Parse error', e); }
+  };
+  mqtt.connect({
+    onSuccess: () => { dot.className = 'conn-dot connected'; text.textContent = 'Terhubung · HiveMQ'; mqtt.subscribe('banjir/data'); },
+    onFailure: () => { dot.className = 'conn-dot error'; text.textContent = 'Gagal — mencoba ulang...'; setTimeout(connect, 4000); },
+    useSSL: false, timeout: 10, keepAliveInterval: 30
+  });
+}
+connect();
+</script>
+</body>
+</html>
